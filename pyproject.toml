@@ -1,0 +1,29 @@
+[project]
+name = "voidclient"
+version = "0.1.0"
+description = "The official RinUI-based AIP v1 client for Anyinstaller"
+requires-python = ">=3.11"
+license = { text = "MPL-2.0" }
+dependencies = [
+  "PySide6-Essentials>=6.9.3",
+  "PySide6-Addons>=6.9.3",
+  "darkdetect~=0.8.0",
+  "pywin32>=311",
+  "RinUI==0.5.0",
+]
+
+[project.optional-dependencies]
+build = ["pyinstaller>=6.22"]
+dev = ["pytest>=8", "ruff>=0.14"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["B", "E", "F", "I", "N", "PIE", "RET", "SIM", "UP", "W"]
+# Qt Properties and Signals are exposed to QML by their camelCase names.
+ignore = ["N802", "N815"]
