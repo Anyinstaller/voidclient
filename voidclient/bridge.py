@@ -3,16 +3,14 @@ from __future__ import annotations
 import contextlib
 
 from PySide6.QtCore import Property, QLocale, QObject, QTimer, QUrl, Signal, Slot
-from PySide6.QtWidgets import QApplication, QFileDialog
+from PySide6.QtGui import QGuiApplication
 from RinUI import RinUITranslator
 
 from .config import ClientConfig
+from .folders import list_directories
 from .worker import BackendWorker
 
-_TEXTS = {
-    "zh_CN": {"choose_folder": "选择安装文件夹"},
-    "en_US": {"choose_folder": "Choose installation folder"},
-}
+_LANGUAGES = frozenset({"zh_CN", "en_US"})
 
 
 def _theme_mode_for_background(kind: str, color: str) -> str:
@@ -47,7 +45,7 @@ class ClientBridge(QObject):
         super().__init__()
         self._config = config
         self._window = window
-        self._language = default_language if default_language in _TEXTS else "en_US"
+        self._language = default_language if default_language in _LANGUAGES else "en_US"
         self._connected = False
         self._can_exit = False
         self._has_fatal_error = False
@@ -162,7 +160,7 @@ class ClientBridge(QObject):
 
     @Slot(str)
     def setLanguage(self, language: str) -> None:
-        if language not in _TEXTS or language == self._language:
+        if language not in _LANGUAGES or language == self._language:
             return
         self._language = language
         self._apply_translator()
@@ -172,11 +170,9 @@ class ClientBridge(QObject):
             with contextlib.suppress(AttributeError, RuntimeError, TypeError):
                 engine.retranslate()
 
-    @Slot(str, result=str)
-    def browseInstallLocation(self, current: str) -> str:
-        title = _TEXTS.get(self._language, _TEXTS["en_US"])["choose_folder"]
-        selected = QFileDialog.getExistingDirectory(None, title, current)
-        return selected or ""
+    @Slot(str, result="QVariantMap")
+    def listDirectories(self, current: str) -> dict[str, object]:
+        return list_directories(current)
 
     @Slot(str, bool, bool)
     def startInstall(self, location: str, start_menu: bool, desktop: bool) -> None:
@@ -215,7 +211,7 @@ class ClientBridge(QObject):
             self._worker.wait(2000)
 
     def _apply_translator(self) -> None:
-        app = QApplication.instance()
+        app = QGuiApplication.instance()
         if app is None:
             return
         if self._translator is not None:

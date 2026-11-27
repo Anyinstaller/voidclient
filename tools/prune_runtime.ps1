@@ -70,6 +70,7 @@ foreach ($name in @("qgif.dll", "qicns.dll", "qsvg.dll", "qtga.dll", "qtiff.dll"
     Remove-SafeItem -Path (Join-Path $pySide "plugins/imageformats/$name")
 }
 Remove-SafeItem -Path (Join-Path $pySide "plugins/iconengines/qsvgicon.dll")
+Remove-SafeItem -Path (Join-Path $pySide "plugins/styles/qmodernwindowsstyle.dll")
 Remove-SafeItem -Path (Join-Path $pySide "opengl32sw.dll")
 
 $keepTranslations = @(
@@ -94,7 +95,7 @@ $removeFilePatterns = @(
     "^Qt6QuickParticles", "^Qt6QuickTimeline", "^Qt6QuickVectorImage",
     "^Qt6LabsStyleKit", "^Qt6Labs", "^Qt6StateMachine", "^Qt6QmlDesignSupport",
     "^Qt6QuickDialogs2", "^Qt6QuickShapesDesignHelpers", "^Qt6Concurrent",
-    "^Qt6Svg", "^Qt6Sql"
+    "^Qt6Svg", "^Qt6Sql", "^Qt6Widgets", "^Qt6OpenGLWidgets", "^QtWidgets"
 )
 Get-ChildItem -LiteralPath $pySide -File |
     Where-Object {

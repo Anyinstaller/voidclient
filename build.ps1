@@ -11,7 +11,7 @@ if (-not (Test-Path -LiteralPath $Python)) {
 uv pip install --python $Python -r (Join-Path $Root "requirements-build.txt")
 if ($LASTEXITCODE -ne 0) { throw "dependency installation failed with exit code $LASTEXITCODE" }
 # RinUI declares the PySide6 meta-package, which would pull WebEngine. The
-# installer only needs Quick/Widgets/QML plus Qt5Compat.
+# installer needs Quick, QML and Win32 integration, but not Qt Widgets.
 uv pip install --python $Python --no-deps "RinUI==0.5.0"
 if ($LASTEXITCODE -ne 0) { throw "RinUI installation failed with exit code $LASTEXITCODE" }
 
@@ -29,7 +29,7 @@ if ($LASTEXITCODE -ne 0) { throw "RinUI installation failed with exit code $LAST
     --collect-data RinUI `
     --hidden-import PySide6.QtQml `
     --hidden-import PySide6.QtQuick `
-    --hidden-import PySide6.QtWidgets `
+    --exclude-module PySide6.QtWidgets `
     (Join-Path $Root "client.py")
 
 if ($LASTEXITCODE -ne 0) {

@@ -1,3 +1,5 @@
+# ruff: noqa: I001
+
 from __future__ import annotations
 
 import contextlib
@@ -8,12 +10,14 @@ from pathlib import Path
 
 from PySide6.QtCore import QLocale, Qt
 from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import QApplication, QMessageBox
+
+from . import rinui_compat  # noqa: F401
 from RinUI import RinUIWindow
 
 from .aip import AipError, parse_pipe_argument
 from .bridge import ClientBridge
 from .config import ConfigError, read_config
+from .winui import show_error
 
 
 def _resource_path(relative: str) -> Path:
@@ -46,7 +50,7 @@ def main(argv: list[str] | None = None) -> int:
     QGuiApplication.setHighDpiScaleFactorRoundingPolicy(
         Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
     )
-    app = QApplication(arguments)
+    app = QGuiApplication(arguments)
     app.setOrganizationName("Anyinstaller")
     app.setApplicationName("Anyinstaller")
 
@@ -55,7 +59,7 @@ def main(argv: list[str] | None = None) -> int:
         config = read_config(Path.cwd())
     except (AipError, ConfigError) as error:
         traceback.print_exc()
-        QMessageBox.critical(None, "Anyinstaller", str(error))
+        show_error(str(error))
         return 1
 
     try:
@@ -68,7 +72,7 @@ def main(argv: list[str] | None = None) -> int:
                 window.setIcon(config.icon_path)
     except Exception as error:
         traceback.print_exc()
-        QMessageBox.critical(None, "Anyinstaller", str(error))
+        show_error(str(error))
         return 1
 
     bridge.quitRequested.connect(app.quit)

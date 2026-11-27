@@ -29,6 +29,16 @@ FluentWindowBase {
             "installLocation": "安装位置",
             "installLocationHint": "应用将被安装到这个文件夹。",
             "browse": "浏览",
+            "folderPickerTitle": "选择安装文件夹",
+            "folderPickerHint": "浏览并选择现有文件夹。",
+            "folderUp": "上一级",
+            "folderRefresh": "刷新",
+            "folderEmpty": "这里没有子文件夹。",
+            "folderError": "无法读取此文件夹：",
+            "folderSelect": "选择此文件夹",
+            "folderCancel": "取消",
+            "folderCurrent": "当前位置",
+            "folderComputer": "此电脑",
             "startMenu": "创建开始菜单文件夹",
             "startMenuHint": "在当前用户的开始菜单中创建应用文件夹和快捷方式。",
             "desktopShortcut": "创建桌面快捷方式",
@@ -68,6 +78,16 @@ FluentWindowBase {
             "installLocation": "Install location",
             "installLocationHint": "The application will be installed into this folder.",
             "browse": "Browse",
+            "folderPickerTitle": "Choose installation folder",
+            "folderPickerHint": "Browse and select an existing folder.",
+            "folderUp": "Up",
+            "folderRefresh": "Refresh",
+            "folderEmpty": "This folder has no subfolders.",
+            "folderError": "Cannot read this folder:",
+            "folderSelect": "Select this folder",
+            "folderCancel": "Cancel",
+            "folderCurrent": "Current location",
+            "folderComputer": "This PC",
             "startMenu": "Create a Start Menu folder",
             "startMenuHint": "Create an application folder and shortcut in the current user's Start Menu.",
             "desktopShortcut": "Create a desktop shortcut",
@@ -99,6 +119,34 @@ FluentWindowBase {
     readonly property var t: translations[Backend.language] || translations.en_US
     readonly property string stageLabel: t.stages[Backend.progressStage] || t.stageUnknown
     property bool emptyLocation: false
+    property bool folderPickerOpen: false
+    property string folderPath: ""
+    property string folderParent: ""
+    property var folderEntries: []
+    property string folderError: ""
+
+    function loadFolder(path) {
+        const listing = Backend.listDirectories(path)
+        window.folderPath = listing.path || ""
+        window.folderParent = listing.parent || ""
+        window.folderEntries = listing.entries || []
+        window.folderError = listing.error || ""
+    }
+
+    function openFolderPicker() {
+        window.loadFolder(installPath.text.trim())
+        window.folderPickerOpen = true
+    }
+
+    function closeFolderPicker() {
+        window.folderPickerOpen = false
+    }
+
+    function chooseCurrentFolder() {
+        if (window.folderPath !== "")
+            installPath.text = window.folderPath
+        window.closeFolderPicker()
+    }
 
     function beginInstall() {
         if (installPath.text.trim().length === 0) {
@@ -294,11 +342,7 @@ FluentWindowBase {
                             }
                             Button {
                                 text: window.t.browse
-                                onClicked: {
-                                    const selected = Backend.browseInstallLocation(installPath.text)
-                                    if (selected !== "")
-                                        installPath.text = selected
-                                }
+                                onClicked: window.openFolderPicker()
                             }
                         }
                     }
@@ -461,6 +505,179 @@ FluentWindowBase {
                         enabled: Backend.canExit
                         text: window.t.finish
                         onClicked: Backend.requestExit()
+                    }
+                }
+            }
+        }
+    }
+    Rectangle {
+        id: folderPickerOverlay
+        anchors.fill: parent
+        z: 100
+        visible: window.folderPickerOpen
+        color: "#99000000"
+
+        MouseArea {
+            anchors.fill: parent
+            acceptedButtons: Qt.AllButtons
+            onWheel: function(wheel) { wheel.accepted = true }
+        }
+
+        Frame {
+            anchors.centerIn: parent
+            width: Math.min(parent.width - 100, 680)
+            height: Math.min(parent.height - 100, 520)
+
+            Rectangle {
+                anchors.fill: parent
+                radius: 8
+                color: Theme.currentTheme.isDark ? "#F2242424" : "#F7FFFFFF"
+            }
+
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: 20
+                spacing: 12
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 12
+                    Icon {
+                        name: "ic_fluent_folder_20_regular"
+                        size: 28
+                    }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 2
+                        Text {
+                            Layout.fillWidth: true
+                            typography: Typography.Subtitle
+                            text: window.t.folderPickerTitle
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            typography: Typography.Caption
+                            color: Theme.currentTheme.colors.textSecondaryColor
+                            text: window.t.folderPickerHint
+                        }
+                    }
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    typography: Typography.Caption
+                    color: Theme.currentTheme.colors.textSecondaryColor
+                    text: window.t.folderCurrent
+                }
+                Text {
+                    Layout.fillWidth: true
+                    typography: Typography.Body
+                    text: window.folderPath === "" ? window.t.folderComputer : window.folderPath
+                    elide: Text.ElideMiddle
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Button {
+                        text: window.t.folderUp
+                        enabled: window.folderPath !== ""
+                        onClicked: window.loadFolder(window.folderParent)
+                    }
+                    Button {
+                        text: window.t.folderRefresh
+                        enabled: window.folderPath !== ""
+                        onClicked: window.loadFolder(window.folderPath)
+                    }
+                    Item { Layout.fillWidth: true }
+                }
+
+                Frame {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+
+                    ListView {
+                        id: folderList
+                        anchors.fill: parent
+                        anchors.margins: 8
+                        clip: true
+                        spacing: 2
+                        boundsBehavior: Flickable.StopAtBounds
+                        model: window.folderEntries
+
+                        delegate: Rectangle {
+                            id: folderRow
+                            width: ListView.view.width
+                            height: 42
+                            radius: 6
+                            color: folderMouse.containsMouse
+                                ? (Theme.currentTheme.isDark ? "#22FFFFFF" : "#12000000")
+                                : "transparent"
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 10
+                                anchors.rightMargin: 10
+                                spacing: 10
+                                Icon {
+                                    name: "ic_fluent_folder_20_regular"
+                                    size: 20
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    typography: Typography.Body
+                                    text: modelData.name
+                                    elide: Text.ElideMiddle
+                                }
+                                Text {
+                                    typography: Typography.Body
+                                    color: Theme.currentTheme.colors.textSecondaryColor
+                                    text: "›"
+                                }
+                            }
+
+                            MouseArea {
+                                id: folderMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: window.loadFolder(modelData.path)
+                            }
+                        }
+                    }
+
+                    Text {
+                        anchors.centerIn: parent
+                        visible: window.folderEntries.length === 0
+                        typography: Typography.Body
+                        color: Theme.currentTheme.colors.textSecondaryColor
+                        text: window.t.folderEmpty
+                    }
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    visible: window.folderError !== ""
+                    typography: Typography.Caption
+                    color: Theme.currentTheme.colors.systemCriticalColor
+                    text: window.t.folderError + " " + window.folderError
+                    wrapMode: Text.WordWrap
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Item { Layout.fillWidth: true }
+                    Button {
+                        text: window.t.folderCancel
+                        onClicked: window.closeFolderPicker()
+                    }
+                    Button {
+                        highlighted: true
+                        enabled: window.folderPath !== ""
+                        text: window.t.folderSelect
+                        onClicked: window.chooseCurrentFolder()
                     }
                 }
             }
