@@ -102,3 +102,5 @@ uv pip install --python .venv\Scripts\python.exe --no-deps "RinUI==0.5.0"
 ## 打包说明
 
 PyInstaller 使用 `--contents-directory assets`，因此 `client.exe` 只需要同级的 `assets` 目录。AIP packager 已原生支持 `assets\` 递归资源；stub 会先完成全部解压与哈希校验，再启动 client，所以 client 自身不再执行单文件自解压。
+
+构建结束后 `tools/prune_runtime.ps1` 会裁剪未使用的 Qt 3D、Charts、Multimedia、WebEngine、VirtualKeyboard、Qt Labs、非中英文翻译和设计期元数据，只保留 RinUI 实际使用的 Qt Quick/Controls/Layouts/Effects/Shapes/Qt5Compat 运行时。当前机器上运行时从约 220 MiB / 3078 个文件降到约 108.5 MiB / 389 个文件。同一路径的热启动约 1–2 秒；AIP 每次使用新的私有会话目录，首次启动仍会受 Windows 安全软件扫描影响。

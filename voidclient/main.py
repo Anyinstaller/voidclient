@@ -41,6 +41,7 @@ def _default_language() -> str:
 
 def main(argv: list[str] | None = None) -> int:
     os.environ.setdefault("QML_DISABLE_DISK_CACHE", "1")
+    os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "Basic")
     arguments = list(sys.argv if argv is None else argv)
     QGuiApplication.setHighDpiScaleFactorRoundingPolicy(
         Qt.HighDpiScaleFactorRoundingPolicy.PassThrough

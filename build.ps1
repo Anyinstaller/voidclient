@@ -36,4 +36,10 @@ if ($LASTEXITCODE -ne 0) {
     throw "PyInstaller failed with exit code $LASTEXITCODE"
 }
 
-Write-Host "Built $Root/dist/client/client.exe"
+$ClientRoot = Join-Path $Root "dist/client"
+& (Join-Path $Root "tools/prune_runtime.ps1") -ClientRoot $ClientRoot
+if ($LASTEXITCODE -ne 0) {
+    throw "runtime pruning failed with exit code $LASTEXITCODE"
+}
+
+Write-Host "Built $ClientRoot/client.exe"
