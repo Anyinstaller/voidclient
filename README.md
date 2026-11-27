@@ -49,7 +49,7 @@ dist\client\
 1. 将 `dist\client\client.exe` 复制为 packager 构建目录的 `build\client.exe`。
 2. 将 `dist\client\assets` 合并进 `build\assets`。
 
-最终发布物仍然是单个 `foo.exe`：packager 会把这些运行时文件嵌入 AIP 包，stub 会把它们释放到会话根目录。`client.exe` 直接查找同级的 `assets`，不会在启动时向 `%TEMP%` 自解压，因此能在 AIP 的 30 秒连接限制内启动。
+最终发布物仍然是单个 `foo.exe`：packager 会把这些运行时文件嵌入 AIP 包，stub 会把它们释放到会话根目录。`client.exe` 直接查找同级的 `assets`，不会在启动时向 `%TEMP%` 自解压，因此能在 AIP 的 30 秒连接限制内启动。根目录 `band.ico` 用于 PyInstaller 可执行文件图标；未配置应用图标时，packager 会注入统一的 Anyinstaller 默认图标。
 
 ## 开发运行
 

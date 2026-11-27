@@ -1,6 +1,6 @@
 [project]
 name = "voidclient"
-version = "0.1.1"
+version = "0.1.2"
 description = "The official RinUI-based AIP v1 client for Anyinstaller"
 requires-python = ">=3.11"
 license = { text = "MPL-2.0" }

@@ -20,6 +20,7 @@ if ($LASTEXITCODE -ne 0) { throw "RinUI installation failed with exit code $LAST
     --onedir `
     --contents-directory "assets" `
     --windowed `
+    --icon (Join-Path $Root "band.ico") `
     --name client `
     --distpath (Join-Path $Root "dist") `
     --workpath (Join-Path $Root "build") `
