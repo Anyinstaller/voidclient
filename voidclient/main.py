@@ -17,6 +17,7 @@ from RinUI import RinUIWindow
 from .aip import AipError, parse_pipe_argument
 from .bridge import ClientBridge
 from .config import ConfigError, read_config
+from .icon_provider import APP_ICON_PROVIDER, APP_ICON_URL, AppIconProvider
 from .winui import show_error
 
 
@@ -64,7 +65,15 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         window = RinUIWindow()
-        bridge = ClientBridge(config, pipe_name, window, _default_language())
+        icon_provider = AppIconProvider(config.icon_path)
+        window.engine.addImageProvider(APP_ICON_PROVIDER, icon_provider)
+        bridge = ClientBridge(
+            config,
+            pipe_name,
+            window,
+            _default_language(),
+            APP_ICON_URL if icon_provider.has_image else "",
+        )
         window.engine.rootContext().setContextProperty("Backend", bridge)
         window.load(_resource_path("qml/Main.qml"))
         if config.icon_path is not None:

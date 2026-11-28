@@ -234,6 +234,8 @@ FluentWindowBase {
                             anchors.fill: parent
                             visible: Backend.iconUrl !== ""
                             source: Backend.iconUrl
+                            sourceSize.width: 256
+                            sourceSize.height: 256
                             fillMode: Image.PreserveAspectFit
                         }
                         Icon {
@@ -296,6 +298,8 @@ FluentWindowBase {
                                 anchors.fill: parent
                                 visible: Backend.iconUrl !== ""
                                 source: Backend.iconUrl
+                                sourceSize.width: 256
+                                sourceSize.height: 256
                                 fillMode: Image.PreserveAspectFit
                             }
                             Icon {

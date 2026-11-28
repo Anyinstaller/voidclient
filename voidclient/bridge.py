@@ -41,10 +41,12 @@ class ClientBridge(QObject):
         pipe_name: str,
         window: object,
         default_language: str,
+        icon_url: str = "",
     ) -> None:
         super().__init__()
         self._config = config
         self._window = window
+        self._icon_url = icon_url
         self._language = default_language if default_language in _LANGUAGES else "en_US"
         self._connected = False
         self._can_exit = False
@@ -96,11 +98,7 @@ class ClientBridge(QObject):
 
     @Property(str, constant=True)
     def iconUrl(self) -> str:
-        return (
-            QUrl.fromLocalFile(str(self._config.icon_path)).toString()
-            if self._config.icon_path
-            else ""
-        )
+        return self._icon_url
 
     @Property(str, constant=True)
     def backgroundUrl(self) -> str:
