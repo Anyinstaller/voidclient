@@ -1,36 +1,37 @@
 # voidclient
 
-**Anyinstaller Protocol (AIP) v1 官方客户端 / Official RinUI-based AIP v1 client**
+**Anyinstaller Protocol (AIP) v1 官方客户端 · Rust + Rune**
 
-`voidclient` 是 Anyinstaller 的安装界面进程。界面完全使用 [Rin-UI](https://github.com/RinLit-233-shiroko/Rin-UI) 的 `FluentWindowBase`、`ComboBox`、`SettingCard`、`TextField`、`Switch`、`Button` 和 `ProgressBar` 组件构建。
+`voidclient` 现在是使用 [Rune](https://github.com/anomalyco/rune) 和 Rust 完全重写的原生安装界面进程。界面、布局、动画、文字与绘制均由 Rune 自绘，不再依赖 Python、Qt、QML 或 PyInstaller。
 
 - 平台：Windows 10/11 x64
 - 协议：AIP v1
-- UI：PySide6 / Qt Quick / RinUI 0.5.0
+- UI：Rune（固定 `dev` revision）
+- 语言：简体中文 / English
 - 许可证：MPL-2.0
 
-## 流程
+## 功能
 
-1. 选择界面语言：简体中文或 English。
-2. 在同一安装界面中确认：
-   - 安装路径；
-   - 是否创建开始菜单文件夹；
-   - 是否创建桌面快捷方式。
-3. 点击“开始安装”后，界面切换到实时进度视图。
-4. 后端通过 `installProgress` 消息发送阶段、百分比和可选字节进度。
-5. 收到 `installFinished` 后显示成功或失败结果。
-6. 用户点击“完成”后发送 `readyToExit`，stub 结束会话。
-
-如果 backend 是旧版本、不发送 `installProgress`，界面会自动保持不确定进度，不影响安装。
+1. 自动按系统语言选择简体中文或 English。
+2. 在同一窗口内完成：
+   - 安装语言选择；
+   - 安装路径编辑与内置目录选择器；
+   - 开始菜单文件夹开关；
+   - 桌面快捷方式开关。
+3. 点击“开始安装”后切换到实时进度页。
+4. 接收 `installProgress`，显示阶段、百分比和可选字节进度。
+5. 接收 `installFinished` 后显示成功或失败结果。
+6. 点击“完成”后发送 `readyToExit`，等待写入成功后退出。
+7. 后台不可用、连接断开或协议错误时显示可收尾的致命错误页。
 
 ## 构建
 
 要求：
 
 - Windows 10/11 x64
-- Python 3.12
-- `uv`
-- 网络访问用于首次安装 PySide6、RinUI 和 PyInstaller
+- Rust stable（MSVC toolchain）
+- Visual Studio C++ Build Tools
+- Git 与网络访问（首次构建下载 Rune 和 crates）
 
 ```powershell
 .\build.ps1
@@ -39,68 +40,96 @@
 输出：
 
 ```text
-dist\client\
-├─ client.exe
-└─ assets\                 # Python / Qt / PySide6 / RinUI / QML 运行时
+dist\client\client.exe
 ```
 
-打包时：
-
-1. 将 `dist\client\client.exe` 复制为 packager 构建目录的 `build\client.exe`。
-2. 将 `dist\client\assets` 合并进 `build\assets`。
-
-最终发布物仍然是单个 `foo.exe`：packager 会把这些运行时文件嵌入 AIP 包，stub 会把它们释放到会话根目录。`client.exe` 直接查找同级的 `assets`，不会在启动时向 `%TEMP%` 自解压，因此能在 AIP 的 30 秒连接限制内启动。根目录 `band.ico` 用于 PyInstaller 可执行文件图标；未配置应用图标时，packager 会注入统一的 Anyinstaller 默认图标。
+Rune 将字体、着色器和运行时资源编译进可执行文件，因此新客户端是单文件产物，不需要 `assets\` 目录。旧版 PySide6 构建留下的 `dist\client\assets` 不会被新客户端读取，打包前可以忽略或手动清理。
 
 ## 开发运行
 
-AIP 要求 client 由 stub 启动并传入管道名：
+`config.toml` 从当前工作目录读取。仓库内的 `dev/config.toml` 仅用于开发和无头截图：
+
+```powershell
+$env:VOIDCLIENT_PACKAGE_ROOT = (Resolve-Path .\dev).Path
+cargo run -- --aip-pipe-name aip-0123456789abcdef0123456789abcdef-client
+```
+
+仅查看 UI 时可以跳过管道连接：
+
+```powershell
+$env:VOIDCLIENT_PREVIEW = "1"
+$env:VOIDCLIENT_PACKAGE_ROOT = (Resolve-Path .\dev).Path
+cargo run -- --aip-pipe-name aip-0123456789abcdef0123456789abcdef-client
+```
+
+正式运行时必须由 stub 传入：
 
 ```text
 client.exe --aip-pipe-name aip-<32-to-128-hex>-client
 ```
 
-开发时需要先启动一个 AIP 兼容的 stub/pipe server。未指定管道名或管道名格式错误时，client 会显示错误并退出。
+## 无头验收
 
-## 安全与兼容
+Rune 的 debug 构建支持确定性无头渲染：
 
-- 使用 `SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION` 打开命名管道。
-- 使用重叠 I/O 和 30 秒 I/O 超时；UI 线程不执行阻塞式管道操作。
-- 配置文件和包内图标/背景只允许从当前会话包根目录读取，拒绝绝对路径、`..`、ADS、设备名和 reparse point。
-- 未知消息和未知字段会被忽略。
-- `installProgress` 是建议性消息，只有 `installFinished` 决定安装结果。
-- UI 根据背景色亮度选择 Light/Dark 主题；图片背景使用主题适配遮罩。
-- 不执行 shell、不启动 payload、不联网。
+```powershell
+$env:VOIDCLIENT_PACKAGE_ROOT = (Resolve-Path .\dev).Path
+$pipe = "aip-0123456789abcdef0123456789abcdef-client"
+
+foreach ($scene in "language", "setup", "installing", "success", "failure", "fatal", "picker") {
+    cargo run -- --aip-pipe-name $pipe --snap "target/shots/$scene.png" --scene $scene
+}
+```
 
 ## 测试
 
-首次运行测试前安装开发依赖：
-
 ```powershell
-uv pip install --python .venv\Scripts\python.exe -r requirements-dev.txt
-uv pip install --python .venv\Scripts\python.exe --no-deps "RinUI==0.5.0"
+cargo fmt --all -- --check
+cargo test
+cargo check
 ```
 
-```powershell
-.venv\Scripts\python.exe -m pytest -q
-.venv\Scripts\python.exe -m ruff check voidclient tests client.py
-.venv\Scripts\python.exe -m ruff format --check voidclient tests client.py
-```
+测试覆盖：
+
+- AIP 分帧、拆分读取、消息校验与序列化；
+- 配置解析、环境变量展开与资源路径安全；
+- 目录列表和父目录计算；
+- 真实 Windows 命名管道端到端往返；
+- 进度格式化、语言选择、设置开关与目录选择器交互。
 
 ## 目录
 
 | 路径 | 用途 |
 | --- | --- |
-| `voidclient/aip.py` | AIP 帧、消息序列化、进度解析 |
-| `voidclient/config.py` | `config.toml` 和包内资源读取 |
-| `voidclient/transport.py` | Windows 命名管道重叠 I/O |
-| `voidclient/worker.py` | 后台读线程、进度和完成消息 |
-| `voidclient/bridge.py` | QML 与 Python 状态桥 |
-| `voidclient/main.py` | QApplication 启动入口 |
-| `voidclient/qml/Main.qml` | RinUI 单窗口界面 |
-| `tests/` | 协议、配置、命名管道和后台工作线程测试 |
+| `src/aip.rs` | AIP v1 帧缓冲、TOML 消息解析与发送序列化 |
+| `src/config.rs` | `config.toml`、环境变量和包内资源安全解析 |
+| `src/transport.rs` | Windows 命名管道连接与同步 I/O |
+| `src/worker.rs` | 后台管道线程、进度、完成和 `readyToExit` |
+| `src/folders.rs` | 安装路径规范化与目录浏览 |
+| `src/ui.rs` | Rune 状态机、全部页面、动画和目录选择器 |
+| `src/main.rs` | 启动、Rune 窗口配置、主题与致命错误对话框 |
+| `dev/config.toml` | 本地开发和截图用示例配置 |
 
-## 打包说明
+## 安全与兼容
 
-PyInstaller 使用 `--contents-directory assets`，因此 `client.exe` 只需要同级的 `assets` 目录。AIP packager 已原生支持 `assets\` 递归资源；stub 会先完成全部解压与哈希校验，再启动 client，所以 client 自身不再执行单文件自解压。
+- 命名管道只接受 `aip-<32-to-128-hex>-client`。
+- 使用 `SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION` 打开管道。
+- 管道读取在后台线程执行，UI 线程不阻塞。
+- 帧大小限制为 1 MiB；拒绝 BOM、NUL、非法 UTF-8 和非法 TOML。
+- `installProgress` 是建议性消息；`installFinished` 决定最终结果。
+- 配置和包内图片只允许从当前会话包根目录读取，拒绝绝对路径、`..`、ADS、设备名和 reparse point。
+- 不执行 shell、不启动 payload、不联网。
 
-构建结束后 `tools/prune_runtime.ps1` 会裁剪未使用的 Qt 3D、Charts、Multimedia、WebEngine、VirtualKeyboard、Qt Labs、非中英文翻译和设计期元数据，只保留 RinUI 实际使用的 Qt Quick/Controls/Layouts/Effects/Shapes/Qt5Compat 运行时，并通过兼容层省略 Qt Widgets。当前机器上运行时从约 220 MiB / 3078 个文件降到约 97.3 MiB / 385 个文件。同一路径的热启动约 1–2 秒；AIP 每次使用新的私有会话目录，首次启动仍会受 Windows 安全软件扫描影响。安装路径的文件夹选择器使用 RinUI 自定义界面，避免旧式原生对话框在小尺寸和高 DPI 下模糊。
+## Rune 版本
+
+Rune 仍处于 pre-release。`Cargo.toml` 固定到：
+
+```text
+f93467ec2b85322bff24caf0b2c71321538c8eca
+```
+
+升级 Rune 时，`rune` 依赖和全部 `[patch.crates-io]` 必须使用同一个仓库、同一个 revision，并使用 `--locked` 重新构建。
+
+## 旧版源码
+
+仓库中仍保留原有 Python/PySide6 源码用于对照，但它们不参与构建、不会被复制到 `dist/client`，也不属于新客户端运行时。新实现以 `Cargo.toml`、`src/` 和 `build.ps1` 为准。

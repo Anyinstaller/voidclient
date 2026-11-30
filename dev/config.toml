@@ -1,0 +1,8 @@
+protocol = 1
+name = "Nebula Workspace"
+background = "#0E1622"
+
+[defaults]
+installLocation = '%LocalAppData%\Programs\Nebula Workspace'
+createStartMenuFolder = true
+createDesktopShortcut = false

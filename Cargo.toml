@@ -1,0 +1,38 @@
+[package]
+name = "voidclient"
+version = "0.2.0"
+edition = "2024"
+license = "MPL-2.0"
+description = "The official Rune-based AIP v1 client for Anyinstaller"
+
+[[bin]]
+name = "client"
+path = "src/main.rs"
+
+[dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "f93467ec2b85322bff24caf0b2c71321538c8eca", features = ["segmenter-dictionaries"] }
+toml = "0.9"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Globalization",
+  "Win32_Security",
+  "Win32_Storage_FileSystem",
+  "Win32_System_IO",
+  "Win32_System_Pipes",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+# Rune is pre-release. Every patch must use the same repository and revision as the
+# dependency above; Cargo does not inherit patches through a dependency.
+[patch.crates-io]
+winit = { git = "https://github.com/anomalyco/rune", rev = "f93467ec2b85322bff24caf0b2c71321538c8eca" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "f93467ec2b85322bff24caf0b2c71321538c8eca" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "f93467ec2b85322bff24caf0b2c71321538c8eca" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "f93467ec2b85322bff24caf0b2c71321538c8eca" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "f93467ec2b85322bff24caf0b2c71321538c8eca" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "f93467ec2b85322bff24caf0b2c71321538c8eca" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "f93467ec2b85322bff24caf0b2c71321538c8eca" }
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "f93467ec2b85322bff24caf0b2c71321538c8eca" }
+
