@@ -4,7 +4,9 @@ use std::time::Duration;
 
 use rune::Waker;
 
-use crate::aip::{self, FrameBuffer, InstallProgress};
+use crate::aip::{
+    self, FrameBuffer, InstallFinished, InstallOperation, InstallProgress, InstallState,
+};
 use crate::transport::{PipeError, WinPipe};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -13,13 +15,21 @@ pub enum BackendEvent {
     ConnectionFailed(String),
     Fatal(String),
     Progress(InstallProgress),
-    InstallFinished { success: bool, error: String },
+    InstallState(InstallState),
+    InstallFinished {
+        success: bool,
+        error: String,
+        operation: Option<InstallOperation>,
+    },
     ReadyToExitSent,
     ReadyToExitFailed(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BackendCommand {
+    QueryInstallState {
+        location: String,
+    },
     StartInstall {
         location: String,
         start_menu: bool,
@@ -31,7 +41,8 @@ pub enum BackendCommand {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Incoming {
     Progress(InstallProgress),
-    Finished { success: bool, error: String },
+    State(InstallState),
+    Finished(InstallFinished),
     Ignore,
 }
 
@@ -106,12 +117,19 @@ fn run(
                 Ok(Incoming::Progress(progress)) => {
                     emit(events, waker, BackendEvent::Progress(progress));
                 }
-                Ok(Incoming::Finished { success, error }) => {
+                Ok(Incoming::State(state)) => {
+                    emit(events, waker, BackendEvent::InstallState(state));
+                }
+                Ok(Incoming::Finished(finished)) => {
                     install_finished = true;
                     emit(
                         events,
                         waker,
-                        BackendEvent::InstallFinished { success, error },
+                        BackendEvent::InstallFinished {
+                            success: finished.success,
+                            error: finished.error,
+                            operation: finished.operation,
+                        },
                     );
                 }
                 Ok(Incoming::Ignore) => {}
@@ -132,6 +150,19 @@ fn drain_commands(
 ) -> bool {
     loop {
         match commands.try_recv() {
+            Ok(BackendCommand::QueryInstallState { location }) => {
+                let payload = match aip::query_install_state_payload(&location) {
+                    Ok(payload) => payload,
+                    Err(error) => {
+                        emit(events, waker, BackendEvent::Fatal(error.0));
+                        return false;
+                    }
+                };
+                if let Err(error) = pipe.write_all(&payload) {
+                    emit(events, waker, BackendEvent::Fatal(error.to_string()));
+                    return false;
+                }
+            }
             Ok(BackendCommand::StartInstall {
                 location,
                 start_menu,
@@ -178,10 +209,10 @@ fn decode(message: &aip::Message) -> Result<Incoming, aip::AipError> {
         Some("installProgress") => {
             Ok(aip::parse_progress(message).map_or(Incoming::Ignore, Incoming::Progress))
         }
-        Some("installFinished") => {
-            let (success, error) = aip::parse_install_finished(message)?;
-            Ok(Incoming::Finished { success, error })
+        Some("installState") => {
+            Ok(aip::parse_install_state(message).map_or(Incoming::Ignore, Incoming::State))
         }
+        Some("installFinished") => Ok(Incoming::Finished(aip::parse_install_finished(message)?)),
         Some(_) | None => Ok(Incoming::Ignore),
     }
 }
@@ -349,6 +380,7 @@ mod tests {
             BackendEvent::InstallFinished {
                 success: true,
                 error: String::new(),
+                operation: None,
             }
         );
         command_tx.send(BackendCommand::ReadyToExit).unwrap();
@@ -384,6 +416,38 @@ percent = 101
     }
 
     #[test]
+    fn decode_install_state_and_upgrade_completion() {
+        let state: aip::Message = toml::from_str(
+            r#"type = "installState"
+valid = true
+installed = true
+operation = "upgrade"
+allowed = true
+currentVersion = "1.0.0"
+version = "1.1.0"
+"#,
+        )
+        .unwrap();
+        assert!(matches!(decode(&state), Ok(Incoming::State(_))));
+
+        let finished: aip::Message = toml::from_str(
+            r#"type = "installFinished"
+success = true
+operation = "upgrade"
+"#,
+        )
+        .unwrap();
+        assert_eq!(
+            decode(&finished),
+            Ok(Incoming::Finished(InstallFinished {
+                success: true,
+                error: String::new(),
+                operation: Some(InstallOperation::Upgrade),
+            }))
+        );
+    }
+
+    #[test]
     fn decode_progress_and_completion() {
         let progress: aip::Message = toml::from_str(
             r#"type = "installProgress"
@@ -412,10 +476,11 @@ success = false
         .unwrap();
         assert_eq!(
             decode(&finished),
-            Ok(Incoming::Finished {
+            Ok(Incoming::Finished(InstallFinished {
                 success: false,
                 error: "installation failed".to_owned(),
-            })
+                operation: None,
+            }))
         );
     }
 }

@@ -31,6 +31,46 @@ pub struct InstallProgress {
     pub total: Option<u64>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InstallOperation {
+    Install,
+    Upgrade,
+    Reinstall,
+    Downgrade,
+}
+
+impl InstallOperation {
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "install" => Some(Self::Install),
+            "upgrade" => Some(Self::Upgrade),
+            "reinstall" => Some(Self::Reinstall),
+            "downgrade" => Some(Self::Downgrade),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstallState {
+    pub valid: bool,
+    pub installed: bool,
+    pub operation: InstallOperation,
+    pub allowed: bool,
+    pub current_version: Option<String>,
+    pub current_version_code: Option<i64>,
+    pub version: Option<String>,
+    pub version_code: Option<i64>,
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstallFinished {
+    pub success: bool,
+    pub error: String,
+    pub operation: Option<InstallOperation>,
+}
+
 pub type Message = Table;
 
 pub fn parse_pipe_argument(arguments: &[String]) -> Result<String, AipError> {
@@ -172,10 +212,10 @@ pub fn parse_progress(document: &Message) -> Option<InstallProgress> {
 
     let current = optional_non_negative(document.get("current"))?;
     let total = optional_non_negative(document.get("total"))?;
-    if let (Some(current), Some(total)) = (current, total) {
-        if current > total {
-            return None;
-        }
+    if let (Some(current), Some(total)) = (current, total)
+        && current > total
+    {
+        return None;
     }
     Some(InstallProgress {
         percent: percent as u8,
@@ -198,7 +238,7 @@ fn optional_non_negative(value: Option<&Value>) -> Option<Option<u64>> {
     }
 }
 
-pub fn parse_install_finished(document: &Message) -> Result<(bool, String), AipError> {
+pub fn parse_install_finished(document: &Message) -> Result<InstallFinished, AipError> {
     let success = document
         .get("success")
         .and_then(Value::as_bool)
@@ -212,7 +252,59 @@ pub fn parse_install_finished(document: &Message) -> Result<(bool, String), AipE
     } else {
         error
     };
-    Ok((success, error))
+    let operation = document
+        .get("operation")
+        .and_then(Value::as_str)
+        .and_then(InstallOperation::parse);
+    Ok(InstallFinished {
+        success,
+        error,
+        operation,
+    })
+}
+
+pub fn parse_install_state(document: &Message) -> Option<InstallState> {
+    let valid = document.get("valid")?.as_bool()?;
+    let installed = document.get("installed")?.as_bool()?;
+    let operation = InstallOperation::parse(document.get("operation")?.as_str()?)?;
+    let allowed = document.get("allowed")?.as_bool()?;
+    let current_version = optional_text(document.get("currentVersion"))?;
+    let current_version_code = optional_non_negative_i64(document.get("currentVersionCode"))?;
+    let version = optional_text(document.get("version"))?;
+    let version_code = optional_non_negative_i64(document.get("versionCode"))?;
+    let reason = optional_text(document.get("reason"))?;
+    if !allowed && reason.as_deref().unwrap_or_default().is_empty() {
+        return None;
+    }
+    Some(InstallState {
+        valid,
+        installed,
+        operation,
+        allowed,
+        current_version,
+        current_version_code,
+        version,
+        version_code,
+        reason,
+    })
+}
+
+fn optional_text(value: Option<&Value>) -> Option<Option<String>> {
+    match value {
+        None => Some(None),
+        Some(Value::String(value)) if !value.is_empty() && !value.chars().any(char::is_control) => {
+            Some(Some(value.clone()))
+        }
+        Some(Value::String(_)) | Some(_) => None,
+    }
+}
+
+fn optional_non_negative_i64(value: Option<&Value>) -> Option<Option<i64>> {
+    match value {
+        None => Some(None),
+        Some(Value::Integer(number)) if *number >= 0 => Some(Some(*number)),
+        Some(_) => None,
+    }
 }
 
 fn toml_string(value: &str) -> String {
@@ -248,6 +340,13 @@ pub fn settings_payload(
         message("startInstall", &[])?,
     ];
     Ok(messages.concat())
+}
+
+pub fn query_install_state_payload(location: &str) -> Result<Vec<u8>, AipError> {
+    message(
+        "queryInstallState",
+        &[("location", Value::String(location.to_owned()))],
+    )
 }
 
 pub fn ready_to_exit_payload() -> Result<Vec<u8>, AipError> {
@@ -292,6 +391,47 @@ success = true
         assert_eq!(messages[0]["value"].as_str(), Some(r"C:\Apps\Example"));
         assert_eq!(messages[1]["value"].as_bool(), Some(true));
         assert_eq!(messages[2]["value"].as_bool(), Some(false));
+    }
+
+    #[test]
+    fn query_install_state_payload_serializes_location() {
+        let payload = query_install_state_payload(r"C:\Apps\Example").unwrap();
+        let messages = FrameBuffer::default().feed(&payload).unwrap();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0]["type"].as_str(), Some("queryInstallState"));
+        assert_eq!(messages[0]["location"].as_str(), Some(r"C:\Apps\Example"));
+    }
+
+    #[test]
+    fn parses_upgrade_state_and_finished_operation() {
+        let state: Message = toml::from_str(
+            r#"type = "installState"
+valid = true
+installed = true
+operation = "upgrade"
+allowed = true
+currentVersion = "1.0.0"
+currentVersionCode = 100
+version = "1.1.0"
+versionCode = 110
+"#,
+        )
+        .unwrap();
+        let parsed = parse_install_state(&state).unwrap();
+        assert!(parsed.installed);
+        assert_eq!(parsed.operation, InstallOperation::Upgrade);
+        assert_eq!(parsed.current_version.as_deref(), Some("1.0.0"));
+        assert_eq!(parsed.version_code, Some(110));
+
+        let finished: Message = toml::from_str(
+            r#"type = "installFinished"
+success = true
+operation = "upgrade"
+"#,
+        )
+        .unwrap();
+        let parsed = parse_install_finished(&finished).unwrap();
+        assert_eq!(parsed.operation, Some(InstallOperation::Upgrade));
     }
 
     #[test]

@@ -1,6 +1,12 @@
 protocol = 1
 name = "Nebula Workspace"
+appId = "com.example.nebula-workspace"
+version = "1.1.0"
+versionCode = 11000
 background = "#0E1622"
+
+[upgrade]
+allowDowngrade = false
 
 [defaults]
 installLocation = '%LocalAppData%\Programs\Nebula Workspace'

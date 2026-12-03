@@ -43,6 +43,9 @@ pub enum Background {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClientConfig {
     pub name: String,
+    pub app_id: Option<String>,
+    pub version: Option<String>,
+    pub version_code: Option<i64>,
     pub icon_path: Option<PathBuf>,
     pub background: Background,
     pub defaults: Defaults,
@@ -85,6 +88,23 @@ pub fn read_config(package_root: &Path) -> Result<ClientConfig, ConfigError> {
         ));
     }
 
+    let app_id = optional_text(document.get("appId"), "appId")?;
+    if let Some(app_id) = &app_id {
+        validate_app_id(app_id)?;
+    }
+    let version = optional_text(document.get("version"), "version")?;
+    if let Some(version) = &version {
+        validate_version(version)?;
+    }
+    let version_code = match document.get("versionCode") {
+        Some(Value::Integer(value)) if *value >= 0 => Some(*value),
+        Some(Value::Integer(_)) => {
+            return Err(ConfigError::new("versionCode must not be negative"));
+        }
+        Some(_) => return Err(ConfigError::new("versionCode must be an integer")),
+        None => None,
+    };
+
     let defaults = document
         .get("defaults")
         .and_then(Value::as_table)
@@ -105,6 +125,9 @@ pub fn read_config(package_root: &Path) -> Result<ClientConfig, ConfigError> {
 
     Ok(ClientConfig {
         name: name.to_owned(),
+        app_id,
+        version,
+        version_code,
         icon_path: resolve_image(&package_root, document.get("icon"), "icon")
             .ok()
             .flatten(),
@@ -115,6 +138,38 @@ pub fn read_config(package_root: &Path) -> Result<ClientConfig, ConfigError> {
             create_desktop_shortcut,
         },
     })
+}
+
+fn optional_text(value: Option<&Value>, field: &str) -> Result<Option<String>, ConfigError> {
+    match value {
+        Some(Value::String(value)) if value.is_empty() => Ok(None),
+        Some(Value::String(value)) => Ok(Some(value.clone())),
+        Some(_) => Err(ConfigError::new(format!("{field} must be a string"))),
+        None => Ok(None),
+    }
+}
+
+fn validate_app_id(value: &str) -> Result<(), ConfigError> {
+    if value.is_empty()
+        || value.len() > 128
+        || !value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
+    {
+        return Err(ConfigError::new(
+            "appId must be 1-128 ASCII letters, digits, dots, dashes or underscores",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_version(value: &str) -> Result<(), ConfigError> {
+    if value.is_empty() || value.chars().count() > 64 || value.chars().any(char::is_control) {
+        return Err(ConfigError::new(
+            "version must be 1-64 characters without control characters",
+        ));
+    }
+    Ok(())
 }
 
 pub fn expand_environment(value: &str) -> Result<String, ConfigError> {
@@ -379,6 +434,9 @@ mod tests {
             dir.path(),
             r#"protocol = 1
 name = "Example App"
+appId = "com.example.app"
+version = "1.2.3"
+versionCode = 10203
 icon = "assets/icon.ico"
 background = "assets/background.png"
 
@@ -390,6 +448,9 @@ createDesktopShortcut = false
         );
         let config = read_config(dir.path()).unwrap();
         assert_eq!(config.name, "Example App");
+        assert_eq!(config.app_id.as_deref(), Some("com.example.app"));
+        assert_eq!(config.version.as_deref(), Some("1.2.3"));
+        assert_eq!(config.version_code, Some(10203));
         assert!(config.icon_path.is_some());
         assert!(matches!(config.background, Background::Image(_)));
         assert_eq!(config.defaults.install_location, r"C:\Apps\Example");
@@ -442,6 +503,21 @@ name = "Example"
 [defaults]
 installLocation = 'C:\Apps\Example'
 createStartMenuFolder = "yes"
+createDesktopShortcut = true
+"#,
+        );
+        assert!(read_config(dir.path()).is_err());
+
+        write_config(
+            dir.path(),
+            r#"protocol = 1
+name = "Example"
+appId = "invalid/id"
+versionCode = -1
+
+[defaults]
+installLocation = 'C:\Apps\Example'
+createStartMenuFolder = true
 createDesktopShortcut = true
 "#,
         );

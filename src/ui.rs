@@ -6,7 +6,7 @@ use rune::{
     TextEdit, TextStyle, Tx, Waker, col, el, row, text, text_input,
 };
 
-use crate::aip::InstallProgress;
+use crate::aip::{InstallOperation, InstallProgress, InstallState};
 use crate::config::{Background, ClientConfig, color_is_dark};
 use crate::folders::{
     DirectoryEntry, home_directory, list_directories, nearest_existing_directory,
@@ -32,6 +32,7 @@ pub enum Phase {
 struct InstallResult {
     success: bool,
     error: String,
+    operation: Option<InstallOperation>,
 }
 
 #[derive(Clone, Debug)]
@@ -53,6 +54,9 @@ pub struct State {
     connected: bool,
     fatal_message: String,
     progress: Option<InstallProgress>,
+    install_state: Option<InstallState>,
+    install_state_pending: bool,
+    install_state_location: String,
     result: Option<InstallResult>,
     picker: Option<FolderPicker>,
     icon: Option<Image>,
@@ -80,6 +84,9 @@ impl State {
             connected: false,
             fatal_message: String::new(),
             progress: None,
+            install_state: None,
+            install_state_pending: false,
+            install_state_location: String::new(),
             result: None,
             picker: None,
             icon: None,
@@ -108,6 +115,50 @@ impl State {
         }
     }
 
+    fn query_install_state(&mut self) {
+        if !self.connected {
+            return;
+        }
+        let location = self.location.text.trim().to_owned();
+        if location.is_empty() {
+            self.install_state = None;
+            self.install_state_pending = false;
+            return;
+        }
+        if self
+            .commands
+            .send(BackendCommand::QueryInstallState {
+                location: location.clone(),
+            })
+            .is_ok()
+        {
+            self.install_state_pending = true;
+            self.install_state_location = location;
+        }
+    }
+
+    fn current_install_state(&self) -> Option<&InstallState> {
+        let location = self.location.text.trim();
+        self.install_state
+            .as_ref()
+            .filter(|_| location == self.install_state_location)
+    }
+
+    fn operation(&self) -> InstallOperation {
+        self.result
+            .as_ref()
+            .and_then(|result| result.operation)
+            .or_else(|| self.current_install_state().map(|state| state.operation))
+            .unwrap_or(InstallOperation::Install)
+    }
+
+    fn target_version(&self) -> Option<String> {
+        self.current_install_state()
+            .and_then(|state| state.version.clone())
+            .or_else(|| self.config.version.clone())
+            .or_else(|| self.config.version_code.map(|code| code.to_string()))
+    }
+
     fn start_install(&mut self) {
         let location = self.location.text.trim().to_owned();
         if !self.connected {
@@ -124,6 +175,16 @@ impl State {
             self.setup_error = self
                 .tr("请选择有效的安装位置。", "Choose a valid install location.")
                 .to_owned();
+            return;
+        }
+        if let Some(state) = self.current_install_state()
+            && state.valid
+            && !state.allowed
+        {
+            self.setup_error = state.reason.clone().unwrap_or_else(|| {
+                self.tr("当前升级操作不被允许。", "This upgrade is not allowed.")
+                    .to_owned()
+            });
             return;
         }
         if self
@@ -147,6 +208,7 @@ impl State {
         self.setup_error.clear();
         self.progress = None;
         self.result = None;
+        self.install_state_pending = false;
         self.phase = Phase::Installing;
     }
 
@@ -184,6 +246,7 @@ impl State {
         }
         self.location = TextEdit::new(path);
         self.picker = None;
+        self.query_install_state();
     }
 
     fn navigate_picker(&mut self, path: &str) {
@@ -249,7 +312,12 @@ pub fn poll(state: &mut State, _: f64, tx: &mut Tx) -> bool {
         };
         changed = true;
         match event {
-            BackendEvent::Connected => state.connected = true,
+            BackendEvent::Connected => {
+                state.connected = true;
+                if state.phase == Phase::Setup {
+                    state.query_install_state();
+                }
+            }
             BackendEvent::ConnectionFailed(message) | BackendEvent::Fatal(message) => {
                 state.connected = false;
                 state.fatal_message = message;
@@ -260,9 +328,22 @@ pub fn poll(state: &mut State, _: f64, tx: &mut Tx) -> bool {
                     state.progress = Some(progress);
                 }
             }
-            BackendEvent::InstallFinished { success, error } => {
+            BackendEvent::InstallState(install_state) => {
+                state.install_state_pending = false;
+                state.install_state = Some(install_state);
+            }
+            BackendEvent::InstallFinished {
+                success,
+                error,
+                operation,
+            } => {
                 state.connected = true;
-                state.result = Some(InstallResult { success, error });
+                state.install_state_pending = false;
+                state.result = Some(InstallResult {
+                    success,
+                    error,
+                    operation,
+                });
                 state.phase = Phase::Finished;
             }
             BackendEvent::ReadyToExitSent | BackendEvent::ReadyToExitFailed(_) => {
@@ -415,7 +496,7 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
                 .h_full()
                 .linear_gradient(
                     180.0,
-                    &[
+                    [
                         (0.0, hex("#050913").alpha(0.32)),
                         (0.58, hex("#050913").alpha(0.52)),
                         (1.0, hex("#050913").alpha(0.82)),
@@ -464,7 +545,7 @@ fn app_icon(state: &State, size: f32, p: Palette) -> El {
         .center()
         .linear_gradient(
             145.0,
-            &[
+            [
                 (0.0, p.accent.alpha(0.95)),
                 (1.0, p.accent_press.alpha(0.82)),
             ],
@@ -589,7 +670,10 @@ fn language_page(state: &State, p: Palette) -> El {
             state.tr("继续", "Continue"),
             true,
             p,
-            |state| state.phase = Phase::Setup,
+            |state| {
+                state.phase = Phase::Setup;
+                state.query_install_state();
+            },
         )))
 }
 
@@ -682,6 +766,7 @@ fn setup_page(state: &State, p: Palette) -> El {
                         ),
                 ),
         )
+        .child(version_card(state, p))
         .child(setting_card(
             "location-setting",
             "⌂",
@@ -743,12 +828,163 @@ fn setup_page(state: &State, p: Palette) -> El {
                 ))
                 .child(primary_button(
                     "install",
-                    state.tr("开始安装", "Install"),
-                    state.connected && !state.location.text.trim().is_empty(),
+                    match state.operation() {
+                        InstallOperation::Upgrade => state.tr("开始升级", "Upgrade"),
+                        InstallOperation::Reinstall => state.tr("重新安装", "Reinstall"),
+                        InstallOperation::Downgrade => state.tr("开始降级", "Downgrade"),
+                        InstallOperation::Install => state.tr("开始安装", "Install"),
+                    },
+                    state.connected
+                        && !state.location.text.trim().is_empty()
+                        && state.current_install_state().is_none_or(|install_state| {
+                            !install_state.valid || install_state.allowed
+                        }),
                     p,
                     State::start_install,
                 )),
         )
+}
+
+fn version_card(state: &State, p: Palette) -> El {
+    let (detail, danger) = if state.install_state_pending {
+        (
+            state
+                .tr(
+                    "正在读取已安装版本和升级策略...",
+                    "Reading the installed version and upgrade policy...",
+                )
+                .to_owned(),
+            false,
+        )
+    } else if state.current_install_state().is_none()
+        && !state.install_state_location.is_empty()
+        && state.install_state_location != state.location.text.trim()
+    {
+        (
+            state
+                .tr(
+                    "安装位置已更改，请重新检测版本。",
+                    "The install location changed. Check the version again.",
+                )
+                .to_owned(),
+            false,
+        )
+    } else if let Some(install_state) = state.current_install_state() {
+        let current = install_state
+            .current_version
+            .clone()
+            .or_else(|| {
+                install_state
+                    .current_version_code
+                    .map(|code| code.to_string())
+            })
+            .unwrap_or_else(|| state.tr("未知版本", "unknown version").to_owned());
+        let next = install_state
+            .version
+            .clone()
+            .or_else(|| install_state.version_code.map(|code| code.to_string()))
+            .unwrap_or_else(|| state.tr("未知版本", "unknown version").to_owned());
+        if !install_state.valid {
+            (
+                install_state.reason.clone().unwrap_or_else(|| {
+                    state
+                        .tr("无法检查安装状态。", "Cannot inspect the install state.")
+                        .to_owned()
+                }),
+                true,
+            )
+        } else if !install_state.allowed {
+            (
+                install_state.reason.clone().unwrap_or_else(|| {
+                    state
+                        .tr("当前升级操作不被允许。", "This upgrade is not allowed.")
+                        .to_owned()
+                }),
+                true,
+            )
+        } else if !install_state.installed {
+            (
+                state
+                    .tr(
+                        "将进行全新安装，目标版本：",
+                        "Fresh install, target version: ",
+                    )
+                    .to_owned()
+                    + &next,
+                false,
+            )
+        } else {
+            let prefix = match install_state.operation {
+                InstallOperation::Upgrade => state.tr("将升级：", "Upgrade: "),
+                InstallOperation::Reinstall => state.tr("将重新安装：", "Reinstall: "),
+                InstallOperation::Downgrade => state.tr("将降级：", "Downgrade: "),
+                InstallOperation::Install => state.tr("将安装：", "Install: "),
+            };
+            (format!("{prefix}{current} → {next}"), false)
+        }
+    } else {
+        (
+            state
+                .tr(
+                    "尚未获取版本信息。",
+                    "Version information has not been loaded yet.",
+                )
+                .to_owned(),
+            false,
+        )
+    };
+
+    row()
+        .key("version-status")
+        .w_full()
+        .min_h(74.0)
+        .padding(16.0)
+        .gap(12.0)
+        .center_y()
+        .radius(12.0)
+        .fill(p.card)
+        .border(1.0, p.border)
+        .child(
+            el().size(30.0, 30.0)
+                .radius(8.0)
+                .center()
+                .fill(if danger {
+                    p.danger.alpha(0.16)
+                } else {
+                    p.accent_soft
+                })
+                .child(
+                    text(if danger { "!" } else { "↻" })
+                        .font(TextStyle::new(15.0, 650.0))
+                        .color(if danger { p.danger } else { p.accent }),
+                ),
+        )
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(3.0)
+                .child(
+                    text(state.tr("版本与升级", "Version and upgrade"))
+                        .font(TextStyle::new(12.5, 620.0))
+                        .color(p.text),
+                )
+                .child(
+                    text(detail)
+                        .w_full()
+                        .wrap()
+                        .max_lines(2)
+                        .font(TextStyle::new(10.8, 450.0))
+                        .color(if danger { p.danger } else { p.muted }),
+                ),
+        )
+        .child(secondary_button(
+            "refresh-version",
+            state.tr("重新检测", "Check again"),
+            state.connected && !state.install_state_pending,
+            p,
+            |state| state.query_install_state(),
+        ))
 }
 
 fn setting_card(
@@ -931,17 +1167,36 @@ fn installing_page(state: &State, p: Palette) -> El {
                 .child(text("↓").font(TextStyle::new(48.0, 550.0)).color(p.accent)),
         )
         .child(
-            text(state.tr("正在安装", "Installing"))
-                .w_full()
-                .align(Align::Center)
-                .font(TextStyle::new(26.0, 700.0))
-                .color(p.text),
+            text(match state.operation() {
+                InstallOperation::Upgrade => state.tr("正在升级", "Upgrading"),
+                InstallOperation::Reinstall => state.tr("正在重新安装", "Reinstalling"),
+                InstallOperation::Downgrade => state.tr("正在降级", "Downgrading"),
+                InstallOperation::Install => state.tr("正在安装", "Installing"),
+            })
+            .w_full()
+            .align(Align::Center)
+            .font(TextStyle::new(26.0, 700.0))
+            .color(p.text),
         )
         .child(
-            text(state.tr(
-                "安装器正在准备文件，请稍候。",
-                "The installer is preparing files. Please wait.",
-            ))
+            text(match state.operation() {
+                InstallOperation::Upgrade => state.tr(
+                    "升级器正在准备新版本文件，现有用户数据会保留。",
+                    "The updater is preparing the new version and preserving existing user data.",
+                ),
+                InstallOperation::Reinstall => state.tr(
+                    "安装器正在重新写入应用文件。",
+                    "The installer is rewriting the application files.",
+                ),
+                InstallOperation::Downgrade => state.tr(
+                    "安装器正在恢复较早的应用版本。",
+                    "The installer is restoring an earlier application version.",
+                ),
+                InstallOperation::Install => state.tr(
+                    "安装器正在准备文件，请稍候。",
+                    "The installer is preparing files. Please wait.",
+                ),
+            })
             .w_full()
             .align(Align::Center)
             .wrap()
@@ -1006,20 +1261,53 @@ fn result_page(state: &State, p: Palette) -> El {
                 "The installation could not be completed. See the details below.",
             )
             .to_owned(),
+        operation: None,
     });
     let accent = if result.success { p.success } else { p.danger };
     let title = if result.success {
-        state.tr("安装完成", "Installation complete")
+        match state.operation() {
+            InstallOperation::Upgrade => state.tr("升级完成", "Upgrade complete"),
+            InstallOperation::Reinstall => state.tr("重新安装完成", "Reinstall complete"),
+            InstallOperation::Downgrade => state.tr("降级完成", "Downgrade complete"),
+            InstallOperation::Install => state.tr("安装完成", "Installation complete"),
+        }
     } else {
         state.tr("安装失败", "Installation failed")
     };
     let description = if result.success {
-        state
-            .tr(
-                "应用已经成功安装。",
-                "The application was installed successfully.",
-            )
-            .to_owned()
+        match (state.operation(), state.target_version()) {
+            (InstallOperation::Upgrade, Some(version)) => {
+                state
+                    .tr(
+                        "应用已成功升级到版本 ",
+                        "The application was upgraded to version ",
+                    )
+                    .to_owned()
+                    + &version
+                    + "。"
+            }
+            (InstallOperation::Reinstall, Some(version)) => {
+                state.tr("应用版本 ", "The application version ").to_owned()
+                    + &version
+                    + state.tr(" 已重新安装。", " was reinstalled.")
+            }
+            (InstallOperation::Downgrade, Some(version)) => {
+                state
+                    .tr(
+                        "应用已成功降级到版本 ",
+                        "The application was downgraded to version ",
+                    )
+                    .to_owned()
+                    + &version
+                    + "。"
+            }
+            _ => state
+                .tr(
+                    "应用已经成功安装。",
+                    "The application was installed successfully.",
+                )
+                .to_owned(),
+        }
     } else if result.error.is_empty() {
         state
             .tr(
@@ -1167,7 +1455,7 @@ fn stage_label(state: &State, stage: &str) -> String {
         "finishing" => state
             .tr("正在完成安装", "Finishing installation")
             .to_owned(),
-        other if other.is_empty() => state.tr("正在处理", "Working").to_owned(),
+        "" => state.tr("正在处理", "Working").to_owned(),
         other => other.to_owned(),
     }
 }
@@ -1385,9 +1673,12 @@ fn folder_picker(state: &State, picker: &FolderPicker, p: Palette) -> El {
         )
 }
 
-pub const SCENES: &[(&str, fn(&mut State))] = &[
+pub type Scene = (&'static str, fn(&mut State));
+
+pub const SCENES: &[Scene] = &[
     ("language", scene_language),
     ("setup", scene_setup),
+    ("upgrade", scene_upgrade),
     ("installing", scene_installing),
     ("success", scene_success),
     ("failure", scene_failure),
@@ -1400,6 +1691,23 @@ pub fn scene_language(_: &mut State) {}
 pub fn scene_setup(state: &mut State) {
     state.phase = Phase::Setup;
     state.connected = true;
+}
+
+pub fn scene_upgrade(state: &mut State) {
+    state.phase = Phase::Setup;
+    state.connected = true;
+    state.install_state = Some(InstallState {
+        valid: true,
+        installed: true,
+        operation: InstallOperation::Upgrade,
+        allowed: true,
+        current_version: Some("1.0.0".to_owned()),
+        current_version_code: Some(100),
+        version: Some("1.1.0".to_owned()),
+        version_code: Some(110),
+        reason: None,
+    });
+    state.install_state_location = state.location.text.trim().to_owned();
 }
 
 pub fn scene_installing(state: &mut State) {
@@ -1419,6 +1727,7 @@ pub fn scene_success(state: &mut State) {
     state.result = Some(InstallResult {
         success: true,
         error: String::new(),
+        operation: None,
     });
 }
 
@@ -1428,6 +1737,7 @@ pub fn scene_failure(state: &mut State) {
     state.result = Some(InstallResult {
         success: false,
         error: "Access denied while creating C:\\Program Files\\Example\\app.exe".to_owned(),
+        operation: None,
     });
 }
 
@@ -1452,6 +1762,9 @@ mod tests {
 
         let state = State::new(ClientConfig {
             name: "Example".to_owned(),
+            app_id: Some("test.example".to_owned()),
+            version: Some("1.0.0".to_owned()),
+            version_code: Some(100),
             icon_path: None,
             background: Background::Color("#101820".to_owned()),
             defaults: crate::config::Defaults {
@@ -1474,6 +1787,8 @@ mod tests {
         runtime.pointer_up(x, y);
         runtime.frame(0.0);
         assert_eq!(runtime.state.phase, Phase::Setup);
+        assert!(runtime.find("version-status").is_some());
+        assert!(runtime.find("refresh-version").is_some());
 
         let (x, y) = runtime
             .find("start-menu-switch")

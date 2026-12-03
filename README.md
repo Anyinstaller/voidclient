@@ -15,14 +15,16 @@
 1. 自动按系统语言选择简体中文或 English。
 2. 在同一窗口内完成：
    - 安装语言选择；
+   - 读取 `appId` / `version` / `versionCode`，显示全新安装、升级、重装或降级状态；
    - 安装路径编辑与内置目录选择器；
    - 开始菜单文件夹开关；
    - 桌面快捷方式开关。
-3. 点击“开始安装”后切换到实时进度页。
-4. 接收 `installProgress`，显示阶段、百分比和可选字节进度。
-5. 接收 `installFinished` 后显示成功或失败结果。
-6. 点击“完成”后发送 `readyToExit`，等待写入成功后退出。
-7. 后台不可用、连接断开或协议错误时显示可收尾的致命错误页。
+3. 可发送 `queryInstallState` 并展示 `installState` 返回的已安装版本和目标版本。
+4. 点击“开始安装/升级”后切换到实时进度页。
+5. 接收 `installProgress`，显示阶段、百分比和可选字节进度。
+6. 接收带 `operation` 的 `installFinished` 后显示安装、升级、重装或降级结果。
+7. 点击“完成”后发送 `readyToExit`，等待写入成功后退出。
+8. 后台不可用、连接断开或协议错误时显示可收尾的致命错误页。
 
 ## 构建
 
@@ -76,7 +78,7 @@ Rune 的 debug 构建支持确定性无头渲染：
 $env:VOIDCLIENT_PACKAGE_ROOT = (Resolve-Path .\dev).Path
 $pipe = "aip-0123456789abcdef0123456789abcdef-client"
 
-foreach ($scene in "language", "setup", "installing", "success", "failure", "fatal", "picker") {
+foreach ($scene in "language", "setup", "upgrade", "installing", "success", "failure", "fatal", "picker") {
     cargo run -- --aip-pipe-name $pipe --snap "target/shots/$scene.png" --scene $scene
 }
 ```
@@ -95,7 +97,8 @@ cargo check
 - 配置解析、环境变量展开与资源路径安全；
 - 目录列表和父目录计算；
 - 真实 Windows 命名管道端到端往返；
-- 进度格式化、语言选择、设置开关与目录选择器交互。
+- 进度格式化、语言选择、设置开关与目录选择器交互；
+- `queryInstallState` / `installState` 解析和升级场景渲染。
 
 ## 目录
 

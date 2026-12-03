@@ -48,10 +48,10 @@ fn main() {
     };
 
     let title: &'static str = Box::leak(config.name.clone().into_boxed_str());
-    if let Some(icon_path) = &config.icon_path {
-        if let Ok(bytes) = std::fs::read(icon_path) {
-            let _ = rune::set_app_icon(bytes);
-        }
+    if let Some(icon_path) = &config.icon_path
+        && let Ok(bytes) = std::fs::read(icon_path)
+    {
+        let _ = rune::set_app_icon(bytes);
     }
     rune::set_app_id("com.anyinstaller.voidclient");
 
