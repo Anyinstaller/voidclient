@@ -32,19 +32,44 @@ mod windows_pipe {
 
     use windows_sys::Win32::Foundation::{
         CloseHandle, ERROR_BROKEN_PIPE, ERROR_FILE_NOT_FOUND, ERROR_INVALID_HANDLE,
-        ERROR_PATH_NOT_FOUND, ERROR_PIPE_BUSY, ERROR_PIPE_NOT_CONNECTED, GENERIC_READ,
-        GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE,
+        ERROR_IO_PENDING, ERROR_PATH_NOT_FOUND, ERROR_PIPE_BUSY, ERROR_PIPE_NOT_CONNECTED,
+        GENERIC_READ, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT,
     };
     use windows_sys::Win32::Storage::FileSystem::{
-        CreateFileW, FILE_ATTRIBUTE_NORMAL, OPEN_EXISTING, ReadFile, SECURITY_IDENTIFICATION,
-        SECURITY_SQOS_PRESENT, WriteFile,
+        CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_OVERLAPPED, OPEN_EXISTING, ReadFile,
+        SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT, WriteFile,
     };
+    use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
     use windows_sys::Win32::System::Pipes::PeekNamedPipe;
+    use windows_sys::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 
     use super::*;
 
+    const IO_TIMEOUT: Duration = Duration::from_secs(30);
+
     pub struct WinPipe {
         handle: HANDLE,
+    }
+
+    struct OwnedEvent(HANDLE);
+
+    impl OwnedEvent {
+        fn new() -> Result<Self, PipeError> {
+            let handle = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
+            if handle.is_null() {
+                Err(last_pipe_error("CreateEventW"))
+            } else {
+                Ok(Self(handle))
+            }
+        }
+    }
+
+    impl Drop for OwnedEvent {
+        fn drop(&mut self) {
+            unsafe {
+                CloseHandle(self.0);
+            }
+        }
     }
 
     impl WinPipe {
@@ -66,7 +91,10 @@ mod windows_pipe {
                         0,
                         std::ptr::null(),
                         OPEN_EXISTING,
-                        FILE_ATTRIBUTE_NORMAL | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION,
+                        FILE_ATTRIBUTE_NORMAL
+                            | FILE_FLAG_OVERLAPPED
+                            | SECURITY_SQOS_PRESENT
+                            | SECURITY_IDENTIFICATION,
                         std::ptr::null_mut(),
                     )
                 };
@@ -118,19 +146,35 @@ mod windows_pipe {
             }
             let size = available.min(maximum);
             let mut buffer = vec![0u8; size];
-            let mut read = 0u32;
+            let event = OwnedEvent::new()?;
+            let mut overlapped = OVERLAPPED {
+                hEvent: event.0,
+                ..Default::default()
+            };
+            let mut immediate = 0u32;
             let ok = unsafe {
                 ReadFile(
                     self.handle,
                     buffer.as_mut_ptr(),
                     size as u32,
-                    &mut read,
-                    std::ptr::null_mut(),
+                    &mut immediate,
+                    &mut overlapped,
                 )
             };
-            if ok == 0 {
-                return Err(last_pipe_error("ReadFile"));
-            }
+            let read = if ok != 0 {
+                immediate
+            } else {
+                let error = std::io::Error::last_os_error();
+                let code = error.raw_os_error().unwrap_or(0) as u32;
+                if code != ERROR_IO_PENDING {
+                    return Err(last_pipe_error("ReadFile"));
+                }
+                if !wait_for_event(event.0, IO_TIMEOUT)? {
+                    cancel_and_reap(self.handle, &overlapped);
+                    return Err(PipeError::Io("named pipe read timed out".to_owned()));
+                }
+                completed_bytes(self.handle, &overlapped)?
+            };
             if read == 0 {
                 return Err(PipeError::Closed("named pipe closed".to_owned()));
             }
@@ -139,22 +183,40 @@ mod windows_pipe {
         }
 
         pub fn write_all(&self, data: &[u8]) -> Result<(), PipeError> {
+            let deadline = Instant::now() + IO_TIMEOUT;
             let mut offset = 0;
             while offset < data.len() {
-                let mut written = 0u32;
                 let remaining = &data[offset..];
+                let event = OwnedEvent::new()?;
+                let mut overlapped = OVERLAPPED {
+                    hEvent: event.0,
+                    ..Default::default()
+                };
+                let mut immediate = 0u32;
                 let ok = unsafe {
                     WriteFile(
                         self.handle,
                         remaining.as_ptr(),
                         remaining.len() as u32,
-                        &mut written,
-                        std::ptr::null_mut(),
+                        &mut immediate,
+                        &mut overlapped,
                     )
                 };
-                if ok == 0 {
-                    return Err(last_pipe_error("WriteFile"));
-                }
+                let written = if ok != 0 {
+                    immediate
+                } else {
+                    let error = std::io::Error::last_os_error();
+                    let code = error.raw_os_error().unwrap_or(0) as u32;
+                    if code != ERROR_IO_PENDING {
+                        return Err(last_pipe_error("WriteFile"));
+                    }
+                    let timeout = deadline.saturating_duration_since(Instant::now());
+                    if timeout.is_zero() || !wait_for_event(event.0, timeout)? {
+                        cancel_and_reap(self.handle, &overlapped);
+                        return Err(PipeError::Io("named pipe write timed out".to_owned()));
+                    }
+                    completed_bytes(self.handle, &overlapped)?
+                };
                 if written == 0 {
                     return Err(PipeError::Io("pipe write made no progress".to_owned()));
                 }
@@ -171,6 +233,32 @@ mod windows_pipe {
                     CloseHandle(self.handle);
                 }
             }
+        }
+    }
+
+    fn wait_for_event(event: HANDLE, timeout: Duration) -> Result<bool, PipeError> {
+        let millis = timeout.as_millis().min(u32::MAX as u128) as u32;
+        match unsafe { WaitForSingleObject(event, millis) } {
+            WAIT_OBJECT_0 => Ok(true),
+            WAIT_TIMEOUT => Ok(false),
+            _ => Err(last_pipe_error("WaitForSingleObject")),
+        }
+    }
+
+    fn completed_bytes(handle: HANDLE, overlapped: &OVERLAPPED) -> Result<u32, PipeError> {
+        let mut transferred = 0u32;
+        let ok = unsafe { GetOverlappedResult(handle, overlapped, &mut transferred, 0) };
+        if ok == 0 {
+            return Err(last_pipe_error("GetOverlappedResult"));
+        }
+        Ok(transferred)
+    }
+
+    fn cancel_and_reap(handle: HANDLE, overlapped: &OVERLAPPED) {
+        unsafe {
+            let _ = CancelIoEx(handle, overlapped);
+            let mut transferred = 0u32;
+            let _ = GetOverlappedResult(handle, overlapped, &mut transferred, 1);
         }
     }
 

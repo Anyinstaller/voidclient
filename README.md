@@ -117,6 +117,9 @@ cargo check
 
 - 命名管道只接受 `aip-<32-to-128-hex>-client`。
 - 使用 `SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION` 打开管道。
+- 启动时设置 `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)`，避免从会话目录加载 DLL。
+- 管道使用 overlapped I/O，并对读写设置 30 秒超时。
+- `VOIDCLIENT_PACKAGE_ROOT`、截图和 preview 环境变量只在 debug 构建中生效。
 - 管道读取在后台线程执行，UI 线程不阻塞。
 - 帧大小限制为 1 MiB；拒绝 BOM、NUL、非法 UTF-8 和非法 TOML。
 - `installProgress` 是建议性消息；`installFinished` 决定最终结果。

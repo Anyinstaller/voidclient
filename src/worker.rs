@@ -251,7 +251,9 @@ mod tests {
         use std::sync::mpsc;
         use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-        use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+        use windows_sys::Win32::Foundation::{
+            CloseHandle, ERROR_PIPE_CONNECTED, INVALID_HANDLE_VALUE,
+        };
         use windows_sys::Win32::Storage::FileSystem::{PIPE_ACCESS_DUPLEX, ReadFile, WriteFile};
         use windows_sys::Win32::System::Pipes::{
             ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_TYPE_BYTE, PIPE_WAIT,
@@ -282,7 +284,13 @@ mod tests {
                 )
             };
             assert_ne!(handle, INVALID_HANDLE_VALUE);
-            assert_ne!(unsafe { ConnectNamedPipe(handle, std::ptr::null_mut()) }, 0);
+            let connected = unsafe { ConnectNamedPipe(handle, std::ptr::null_mut()) };
+            if connected == 0 {
+                assert_eq!(
+                    std::io::Error::last_os_error().raw_os_error(),
+                    Some(ERROR_PIPE_CONNECTED as i32)
+                );
+            }
 
             let mut frames = FrameBuffer::default();
             let mut requests = Vec::new();

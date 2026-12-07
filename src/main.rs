@@ -22,6 +22,11 @@ pub(crate) struct InitialData {
 pub(crate) static INITIAL: OnceLock<InitialData> = OnceLock::new();
 
 fn main() {
+    if let Err(error) = harden_dll_search() {
+        show_error(&error);
+        std::process::exit(1);
+    }
+
     let arguments: Vec<String> = std::env::args().collect();
     let snapshot = snapshot_mode(&arguments);
     let pipe_name = match aip::parse_pipe_argument(&arguments) {
@@ -36,9 +41,12 @@ fn main() {
         }
     };
 
-    let package_root = std::env::var_os("VOIDCLIENT_PACKAGE_ROOT")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let package_root = if cfg!(debug_assertions) {
+        std::env::var_os("VOIDCLIENT_PACKAGE_ROOT").map(PathBuf::from)
+    } else {
+        None
+    }
+    .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
     let config = match config::read_config(&package_root) {
         Ok(config) => config,
         Err(error) => {
@@ -105,11 +113,34 @@ fn app_state() -> ui::State {
 }
 
 fn snapshot_mode(arguments: &[String]) -> bool {
-    std::env::var_os("VOIDCLIENT_PREVIEW").is_some()
-        || std::env::var_os("VOIDCLIENT_SNAPSHOT").is_some()
-        || arguments
-            .iter()
-            .any(|argument| matches!(argument.as_str(), "--snap" | "--tree" | "--scene"))
+    cfg!(debug_assertions)
+        && (std::env::var_os("VOIDCLIENT_PREVIEW").is_some()
+            || std::env::var_os("VOIDCLIENT_SNAPSHOT").is_some()
+            || arguments
+                .iter()
+                .any(|argument| matches!(argument.as_str(), "--snap" | "--tree" | "--scene")))
+}
+
+#[cfg(target_os = "windows")]
+fn harden_dll_search() -> Result<(), String> {
+    use windows_sys::Win32::System::LibraryLoader::{
+        LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories,
+    };
+
+    let ok = unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) };
+    if ok == 0 {
+        Err(format!(
+            "SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) failed: {}",
+            std::io::Error::last_os_error()
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn harden_dll_search() -> Result<(), String> {
+    Ok(())
 }
 
 #[cfg(target_os = "windows")]
